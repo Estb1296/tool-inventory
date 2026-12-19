@@ -1,0 +1,25 @@
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: none
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+  datasource:
+    url: ${TEST_DB_URL:jdbc:mysql://localhost:3306/saas_backend_test}
+    username: ${TEST_DB_USERNAME:root}
+    password: ${TEST_DB_PASSWORD:test-password}
+    hikari:
+      connection-timeout: 5000 # Fails fast (5s) instead of hanging if pool issues occur
+      leak-detection-threshold: 2000
+
+jwt:
+  secret: ${TEST_JWT_SECRET:local-test-secret-change-in-env}
+  expiration: 86400000
+stripe:
+  api:
+    key: ${TEST_STRIPE_API_KEY:sk_test_placeholder}
+square:
+  access:
+    token: ${TEST_SQUARE_ACCESS_TOKEN:sq0atp-placeholder}
