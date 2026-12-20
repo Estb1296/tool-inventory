@@ -8,7 +8,6 @@ import com.restaurant.saas_backend.model.User;
 import com.restaurant.saas_backend.repository.CategoryRepository;
 import com.restaurant.saas_backend.repository.RestaurantRepository;
 import com.restaurant.saas_backend.repository.UserRepository;
-import com.restaurant.saas_backend.security.CustomUserDetailsService.CustomUserDetails;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;

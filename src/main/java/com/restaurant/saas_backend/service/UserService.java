@@ -3,122 +3,223 @@ package com.restaurant.saas_backend.service;
 import com.restaurant.saas_backend.dto.CreateEmployeeRequest;
 import com.restaurant.saas_backend.exception.InvalidInputException;
 import com.restaurant.saas_backend.exception.ResourceNotFoundException;
-import com.restaurant.saas_backend.model.Restaurant;
 import com.restaurant.saas_backend.model.Role;
 import com.restaurant.saas_backend.model.User;
-import com.restaurant.saas_backend.repository.RestaurantRepository;
 import com.restaurant.saas_backend.repository.UserRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 @Service
 public class UserService {
 
+    private static final Pattern ID_PATTERN = Pattern.compile("^[A-Z0-9-]{3,20}$");
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    private static final int MIN_PASSWORD_LENGTH = 8;
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
-    private final RestaurantService restaurantService;
-    private final RestaurantRepository restaurantRepository;
 
-    public UserService(UserRepository userRepository,
-                       PasswordEncoder passwordEncoder,
-                       RestaurantService restaurantService,
-                       RestaurantRepository restaurantRepository) {
+    // Add to UserService fields & constructor (or use Instant.now() if you prefer fewer params)
+    private static final int MAX_FAILED_ATTEMPTS = 5;
+    private static final java.time.Duration LOCK_DURATION = java.time.Duration.ofMinutes(15);
+
+    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
-        this.restaurantService = restaurantService;
-        this.restaurantRepository = restaurantRepository;
     }
 
-    public List<User> getAllByRestaurant(Long restaurantId) {
-        validateId(restaurantId, "Restaurant ID");
-        return userRepository.findByRestaurantId(restaurantId);
+    // ---------- Reads ----------
+
+    @Transactional(readOnly = true)
+    public List<User> getAllUsers() {
+        return userRepository.findAll();
     }
 
+    @Transactional(readOnly = true)
     public User getUserById(Long userId) {
         validateId(userId, "User ID");
         return userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
     }
 
-    public User getUserByEmail(Long restaurantId, String email) {
-        validateId(restaurantId, "Restaurant ID");
-        String normalizedEmail = normalizeEmail(email);
-        return userRepository.findByRestaurantIdAndEmail(restaurantId, normalizedEmail)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found for email: " + email));
+    @Transactional(readOnly = true)
+    public User getUserByEmployeeNumber(String employeeNumber) {
+        String number = normalizeEmployeeNumber(employeeNumber);
+        return userRepository.findByEmployeeNumber(number)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found for employee number: " + number));
     }
 
-    public User getUserByEmail(String email) {
-        String normalizedEmail = normalizeEmail(email);
-        return userRepository.findByEmail(normalizedEmail)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found for email: " + email));
+    /** Used by the check-out scan: badge in, user out. */
+    @Transactional(readOnly = true)
+    public User getUserByBadge(String badgeNumber) {
+        String badge = normalizeBadge(badgeNumber);
+        if (badge == null) {
+            throw new InvalidInputException("Badge number cannot be empty");
+        }
+        return userRepository.findByBadgeNumber(badge)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found for badge: " + badge));
     }
 
-    public boolean existsByEmail(String email) {
-        if (email == null || email.trim().isEmpty()) {
+    public boolean existsByEmployeeNumber(String employeeNumber) {
+        if (employeeNumber == null || employeeNumber.isBlank()) {
             return false;
         }
-        return userRepository.existsByEmail(normalizeEmail(email));
+        try {
+            return userRepository.existsByEmployeeNumber(normalizeEmployeeNumber(employeeNumber));
+        } catch (InvalidInputException e) {
+            return false;
+        }
     }
 
+    // ---------- Create ----------
+
+    /** The passwordHash field carries the RAW password in; it is hashed here. */
     @Transactional
     public User createUser(User user) {
-        if (user == null || user.getRestaurant() == null) {
-            throw new InvalidInputException("User must be associated with a valid restaurant tenant");
+        if (user == null) {
+            throw new InvalidInputException("User cannot be null");
         }
 
-        String normalizedEmail = normalizeEmail(user.getEmail());
+        String employeeNumber = normalizeEmployeeNumber(user.getEmployeeNumber());
+        String badge = normalizeBadge(user.getBadgeNumber());
+        String email = normalizeEmail(user.getEmail());
+        requireName(user.getFirstName(), "First name");
+        requireName(user.getLastName(), "Last name");
+        validatePassword(user.getPasswordHash());
 
-        if (existsByEmail(normalizedEmail)) {
-            throw new InvalidInputException("User with this email already exists: " + normalizedEmail);
+        if (user.getRole() == null) {
+            user.setRole(Role.ROLE_EMPLOYEE);
+        }
+        if (Role.ROLE_ADMIN.equals(user.getRole()) && email == null) {
+            throw new InvalidInputException("Admin accounts require an email address");
         }
 
-        user.setEmail(normalizedEmail);
+        if (userRepository.existsByEmployeeNumber(employeeNumber)) {
+            throw new InvalidInputException("Employee number already exists: " + employeeNumber);
+        }
+        if (badge != null && userRepository.existsByBadgeNumber(badge)) {
+            throw new InvalidInputException("Badge number is already assigned: " + badge);
+        }
+        if (email != null && userRepository.existsByEmail(email)) {
+            throw new InvalidInputException("Email is already in use: " + email);
+        }
+
+        user.setEmployeeNumber(employeeNumber);
+        user.setBadgeNumber(badge);
+        user.setEmail(email);
+        user.setFirstName(user.getFirstName().trim());
+        user.setLastName(user.getLastName().trim());
         user.setPasswordHash(passwordEncoder.encode(user.getPasswordHash()));
 
         return userRepository.save(user);
     }
 
-    public boolean verifyPassword(String rawPassword, String hashedPassword) {
-        return passwordEncoder.matches(rawPassword, hashedPassword);
+    /**
+     * Creates a regular employee account. The role is always {@code ROLE_EMPLOYEE}.
+     *
+     * @param request the new employee's details
+     * @return the saved user
+     * @throws InvalidInputException if the request is null, a field is invalid, or the
+     *                               employee number, badge or email is already in use
+     */
+    @Transactional
+    public User createEmployee(CreateEmployeeRequest request) {
+        return createFromRequest(request, Role.ROLE_EMPLOYEE);
     }
 
+    /**
+     * Creates an admin account. The role is always {@code ROLE_ADMIN}, and
+     * {@link #createUser} rejects it unless an email address is provided.
+     *
+     * @param request the new admin's details, including an email
+     * @return the saved user
+     * @throws InvalidInputException if the request is null, a field is invalid, the email is
+     *                               missing, or the employee number, badge or email is already in use
+     */
+    @Transactional
+    public User createAdmin(CreateEmployeeRequest request) {
+        return createFromRequest(request, Role.ROLE_ADMIN);
+    }
+
+    /**
+     * Shared by {@link #createEmployee} and {@link #createAdmin}: copies the request into a
+     * new {@link User} with the given role, then hands it to {@link #createUser}, which does
+     * all validation, duplicate checks and password hashing.
+     */
+    private User createFromRequest(CreateEmployeeRequest request, Role role) {
+        if (request == null) {
+            throw new InvalidInputException("Account creation request cannot be null");
+        }
+
+        User user = new User();
+        user.setEmployeeNumber(request.getEmployeeNumber());
+        user.setBadgeNumber(request.getBadgeNumber());
+        user.setEmail(request.getEmail());
+        user.setFirstName(request.getFirstName());
+        user.setLastName(request.getLastName());
+        user.setPhone(request.getPhone() != null ? request.getPhone().trim() : null);
+        user.setPasswordHash(request.getPassword()); // raw; hashed in createUser
+        user.setActivated(true);
+        user.setRole(role);
+
+        return createUser(user);
+    }
+
+    // ---------- Authentication ----------
+
+    public boolean verifyPassword(String rawPassword, String hashedPassword) {
+        return rawPassword != null && hashedPassword != null
+                && passwordEncoder.matches(rawPassword, hashedPassword);
+    }
+
+    /** Returns the user on success, or null for any failure (no hint about which part was wrong). */
     @Transactional(readOnly = true)
-    public User authenticate(Long restaurantId, String email, String password) {
-        if (email == null || email.trim().isEmpty() || password == null) {
+    public User authenticate(String employeeNumber, String password) {
+        if (employeeNumber == null || employeeNumber.trim().isEmpty() || password == null) {
             return null;
         }
 
+        String number;
         try {
-            User user = getUserByEmail(email);
-
-            if (!verifyPassword(password, user.getPasswordHash())) {
-                return null;
-            }
-
-            // 1. SUPER ADMIN BYPASS: Allowed to log in without a restaurant context
-            if (Role.ROLE_SUPER_ADMIN.equals(user.getRole())) {
-                return user;
-            }
-
-            // 2. TENANT GUARD: All other roles (OWNER, MANAGER, STAFF) require a valid restaurant context
-            if (restaurantId == null || restaurantId <= 0) {
-                throw new InvalidInputException("Restaurant ID is required for tenant accounts");
-            }
-
-            Restaurant userRestaurant = user.getRestaurant();
-            if (userRestaurant == null || !restaurantId.equals(userRestaurant.getId())) {
-                return null; // Tenant mismatch or missing restaurant binding
-            }
-
-            return user;
-
-        } catch (ResourceNotFoundException e) {
-            return null; // Prevent account enumeration
+            number = normalizeEmployeeNumber(employeeNumber);
+        } catch (InvalidInputException e) {
+            return null;
         }
+
+        return userRepository.findByEmployeeNumber(number)
+                .filter(User::isActivated)
+                .filter(u -> verifyPassword(password, u.getPasswordHash()))
+                .orElse(null);
     }
+
+    /** Same rules as authenticate(), but the user is found by badge number. */
+    @Transactional(readOnly = true)
+    public User authenticateByBadge(String badgeNumber, String password) {
+        if (badgeNumber == null || badgeNumber.trim().isEmpty() || password == null) {
+            return null;
+        }
+
+        String badge;
+        try {
+            badge = normalizeBadge(badgeNumber);
+        } catch (InvalidInputException e) {
+            return null;
+        }
+        if (badge == null) {
+            return null;
+        }
+
+        return userRepository.findByBadgeNumber(badge)
+                .filter(User::isActivated)
+                .filter(u -> verifyPassword(password, u.getPasswordHash()))
+                .orElse(null);
+    }
+
+    // ---------- Update / deactivate ----------
 
     @Transactional
     public User updateUser(User user) {
@@ -126,65 +227,165 @@ public class UserService {
             throw new InvalidInputException("User ID is required for update operations");
         }
 
-        User existingUser = getUserById(user.getId());
+        User existing = getUserById(user.getId());
 
-        if (user.getFirstName() != null) existingUser.setFirstName(user.getFirstName());
-        if (user.getLastName() != null) existingUser.setLastName(user.getLastName());
-        if (user.getPhone() != null) existingUser.setPhone(user.getPhone());
+        // The employee number is deliberately not updatable (it matches Epicor/HR).
+        if (user.getFirstName() != null) {
+            requireName(user.getFirstName(), "First name");
+            existing.setFirstName(user.getFirstName().trim());
+        }
+        if (user.getLastName() != null) {
+            requireName(user.getLastName(), "Last name");
+            existing.setLastName(user.getLastName().trim());
+        }
+        if (user.getPhone() != null) {
+            existing.setPhone(user.getPhone().trim());
+        }
 
-        // Re-hash password only when a new value is passed
+        // A badge can be replaced when it is lost or reissued.
+        String newBadge = normalizeBadge(user.getBadgeNumber());
+        if (newBadge != null && !newBadge.equals(existing.getBadgeNumber())) {
+            if (userRepository.existsByBadgeNumber(newBadge)) {
+                throw new InvalidInputException("Badge number is already assigned: " + newBadge);
+            }
+            existing.setBadgeNumber(newBadge);
+        }
+
+        String newEmail = normalizeEmail(user.getEmail());
+        if (newEmail != null && !newEmail.equals(existing.getEmail())) {
+            if (userRepository.existsByEmail(newEmail)) {
+                throw new InvalidInputException("Email is already in use: " + newEmail);
+            }
+            existing.setEmail(newEmail);
+        }
+
         if (user.getPasswordHash() != null && !user.getPasswordHash().isBlank()) {
-            existingUser.setPasswordHash(passwordEncoder.encode(user.getPasswordHash()));
+            validatePassword(user.getPasswordHash());
+            existing.setPasswordHash(passwordEncoder.encode(user.getPasswordHash()));
         }
 
-        return userRepository.save(existingUser);
+        return userRepository.save(existing);
     }
 
+    /** Deactivate instead of delete, so past check-outs keep their user in the audit history. */
     @Transactional
-    public void deleteUser(Long userId) {
+    public void deactivateUser(Long userId) {
         User user = getUserById(userId);
-        userRepository.delete(user);
+        user.setActivated(false);
+        userRepository.save(user);
     }
 
     @Transactional
-    public User createEmployeeForCurrentTenant(CreateEmployeeRequest request) {
-        if (request == null) {
-            throw new InvalidInputException("Employee creation request cannot be null");
-        }
-
-        Long tenantId = restaurantService.getCurrentUserRestaurantId();
-        Restaurant tenant = restaurantRepository.findById(tenantId)
-                .orElseThrow(() -> new ResourceNotFoundException("Restaurant tenant not found with id: " + tenantId));
-
-        String sanitizedEmail = normalizeEmail(request.getEmail());
-        if (userRepository.existsByEmail(sanitizedEmail)) {
-            throw new InvalidInputException("User with email already exists: " + sanitizedEmail);
-        }
-
-        User employee = new User();
-        employee.setRestaurant(tenant);
-        employee.setEmail(sanitizedEmail);
-        employee.setPasswordHash(passwordEncoder.encode(request.getPassword()));
-        employee.setFirstName(request.getFirstName() != null ? request.getFirstName().trim() : null);
-        employee.setLastName(request.getLastName() != null ? request.getLastName().trim() : null);
-        employee.setPhone(request.getPhone() != null ? request.getPhone().trim() : null);
-        employee.setActivated(true);
-        employee.setRole(Role.ROLE_STAFF);
-
-        return userRepository.save(employee);
+    public void reactivateUser(Long userId) {
+        User user = getUserById(userId);
+        user.setActivated(true);
+        userRepository.save(user);
     }
 
-    // Helper validation methods
+    // ---------- Helpers ----------
+
     private void validateId(Long id, String name) {
         if (id == null || id <= 0) {
             throw new InvalidInputException(name + " must be a positive number");
         }
     }
 
-    private String normalizeEmail(String email) {
-        if (email == null || email.trim().isEmpty()) {
-            throw new InvalidInputException("Email cannot be empty");
+    private String normalizeEmployeeNumber(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            throw new InvalidInputException("Employee number cannot be empty");
         }
-        return email.trim().toLowerCase();
+        String number = value.trim().toUpperCase();
+        if (!ID_PATTERN.matcher(number).matches()) {
+            throw new InvalidInputException("Employee number must be 3-20 letters, numbers, or dashes");
+        }
+        return number;
+    }
+
+    /** Badge is optional: blank or null returns null. */
+    private String normalizeBadge(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return null;
+        }
+        String badge = value.trim().toUpperCase();
+        if (!ID_PATTERN.matcher(badge).matches()) {
+            throw new InvalidInputException("Badge number must be 3-20 letters, numbers, or dashes");
+        }
+        return badge;
+    }
+
+    /** Email is optional: blank or null returns null. */
+    private String normalizeEmail(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return null;
+        }
+        String email = value.trim().toLowerCase();
+        if (!EMAIL_PATTERN.matcher(email).matches()) {
+            throw new InvalidInputException("Email address is not valid");
+        }
+        return email;
+    }
+
+    private void requireName(String value, String label) {
+        if (value == null || value.trim().isEmpty()) {
+            throw new InvalidInputException(label + " cannot be empty");
+        }
+    }
+
+    private void validatePassword(String rawPassword) {
+        if (rawPassword == null || rawPassword.length() < MIN_PASSWORD_LENGTH) {
+            throw new InvalidInputException("Password must be at least " + MIN_PASSWORD_LENGTH + " characters");
+        }
+    }
+    @Transactional
+    public void recordFailedLogin(Long userId) {
+        User user = getUserById(userId);
+        java.time.Instant now = java.time.Instant.now();
+
+        // If a previous lock already expired, start fresh from 1 failed attempt
+        if (user.getLockedUntil() != null && !now.isBefore(user.getLockedUntil())) {
+            user.setFailedLoginAttempts(0);
+            user.setLockedUntil(null);
+        }
+
+        user.recordFailedLogin(now, MAX_FAILED_ATTEMPTS, LOCK_DURATION);
+        userRepository.save(user);
+    }
+
+    @Transactional
+    public void clearLoginFailures(Long userId) {
+        User user = getUserById(userId);
+        if (user.getFailedLoginAttempts() != 0 || user.getLockedUntil() != null) {
+            user.resetLoginFailures();
+            userRepository.save(user);
+        }
+}
+    @Transactional(readOnly = true)
+    public User findActiveByEmployeeNumberOrNull(String employeeNumber) {
+        if (employeeNumber == null || employeeNumber.isBlank()) {
+            return null;
+        }
+        try {
+            return userRepository.findByEmployeeNumber(normalizeEmployeeNumber(employeeNumber))
+                    .filter(User::isActivated)
+                    .orElse(null);
+        } catch (InvalidInputException e) {
+            return null;
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public User findActiveByBadgeOrNull(String badgeNumber) {
+        String badge;
+        try {
+            badge = normalizeBadge(badgeNumber);
+        } catch (InvalidInputException e) {
+            return null;
+        }
+        if (badge == null) {
+            return null;
+        }
+        return userRepository.findByBadgeNumber(badge)
+                .filter(User::isActivated)
+                .orElse(null);
     }
 }

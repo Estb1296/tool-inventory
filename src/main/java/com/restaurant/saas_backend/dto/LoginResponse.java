@@ -14,10 +14,8 @@ public class LoginResponse {
     private String token;
     private String tokenType = "Bearer";
     private Long userId;
-    private String email;
+    private String employeeNumber;
     private String firstName;
     private String lastName;
     private Role role;
-    private Long restaurantId;
-    private String restaurantSlug;
 }

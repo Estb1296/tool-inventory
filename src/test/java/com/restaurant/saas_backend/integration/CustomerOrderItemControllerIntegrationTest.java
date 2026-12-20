@@ -14,7 +14,6 @@ import com.restaurant.saas_backend.repository.MenuItemRepository;
 import com.restaurant.saas_backend.repository.OrderItemRepository;
 import com.restaurant.saas_backend.repository.OrderRepository;
 import com.restaurant.saas_backend.repository.RestaurantRepository;
-import com.restaurant.saas_backend.security.CustomUserDetailsService.CustomUserDetails;
 
 import lombok.Getter;
 import lombok.Setter;

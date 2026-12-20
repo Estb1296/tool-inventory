@@ -6,7 +6,6 @@ import com.restaurant.saas_backend.model.Role;
 import com.restaurant.saas_backend.model.User;
 import com.restaurant.saas_backend.repository.RestaurantRepository;
 import com.restaurant.saas_backend.repository.UserRepository;
-import com.restaurant.saas_backend.security.CustomUserDetailsService.CustomUserDetails;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;

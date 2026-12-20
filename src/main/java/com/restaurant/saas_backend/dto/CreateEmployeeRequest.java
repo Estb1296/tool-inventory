@@ -23,4 +23,9 @@ public class CreateEmployeeRequest {
     private String lastName;
 
     private String phone;
+
+    @NotBlank
+    private String employeeNumber;
+    @NotBlank
+    private String badgeNumber;
 }

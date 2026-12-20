@@ -2,7 +2,6 @@ package com.restaurant.saas_backend.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurant.saas_backend.dto.LoginRequest;
-import com.restaurant.saas_backend.dto.RegisterRequest;
 import com.restaurant.saas_backend.model.Restaurant;
 import com.restaurant.saas_backend.model.Role;
 import com.restaurant.saas_backend.model.User;

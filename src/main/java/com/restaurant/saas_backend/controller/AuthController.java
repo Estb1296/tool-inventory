@@ -2,17 +2,20 @@ package com.restaurant.saas_backend.controller;
 
 import com.restaurant.saas_backend.config.ErrorResponse;
 import com.restaurant.saas_backend.dto.*;
-import com.restaurant.saas_backend.model.Restaurant;
-import com.restaurant.saas_backend.model.Role;
+import com.restaurant.saas_backend.exception.InvalidInputException;
+import com.restaurant.saas_backend.exception.ResourceNotFoundException;
+import com.restaurant.saas_backend.model.MfaChallenge;
 import com.restaurant.saas_backend.model.User;
-import com.restaurant.saas_backend.repository.RestaurantRepository;
 import com.restaurant.saas_backend.security.jwt.TokenProvider;
+import com.restaurant.saas_backend.service.MfaChallengeService;
 import com.restaurant.saas_backend.service.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
+import java.time.Instant;
 
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -22,12 +25,13 @@ public class AuthController {
 
     private final UserService userService;
     private final TokenProvider tokenProvider;
-    private final RestaurantRepository restaurantRepository;
+    private final MfaChallengeService mfaChallengeService;
 
-    public AuthController(UserService userService, TokenProvider tokenProvider, RestaurantRepository restaurantRepository) {
+    public AuthController(UserService userService, TokenProvider tokenProvider,
+                          MfaChallengeService mfaChallengeService) {
         this.userService = userService;
         this.tokenProvider = tokenProvider;
-        this.restaurantRepository = restaurantRepository;
+        this.mfaChallengeService = mfaChallengeService;
     }
 
     // ============================================
@@ -35,33 +39,63 @@ public class AuthController {
     // ============================================
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody LoginRequest loginRequest) {
+        boolean hasEmployeeNumber = loginRequest != null
+                && loginRequest.getEmployeeNumber() != null && !loginRequest.getEmployeeNumber().isBlank();
+        boolean hasBadge = loginRequest != null
+                && loginRequest.getBadgeNumber() != null && !loginRequest.getBadgeNumber().isBlank();
+
+        if (loginRequest == null
+                || loginRequest.getPassword() == null || loginRequest.getPassword().isBlank()
+                || hasEmployeeNumber == hasBadge) {
+            return ResponseEntity.badRequest()
+                    .body(new ErrorResponse("Provide a password and either an employee number or a badge number"));
+        }
+
+        String identifier = hasEmployeeNumber ? loginRequest.getEmployeeNumber() : loginRequest.getBadgeNumber();
+
         try {
-            if (loginRequest == null || loginRequest.getEmail() == null || loginRequest.getEmail().isBlank() ||
-                    loginRequest.getPassword() == null || loginRequest.getPassword().isBlank()) {
-                return ResponseEntity.badRequest()
-                        .body(new ErrorResponse("Email and password are required"));
-            }
+            User candidate = hasEmployeeNumber
+                    ? userService.findActiveByEmployeeNumberOrNull(loginRequest.getEmployeeNumber())
+                    : userService.findActiveByBadgeOrNull(loginRequest.getBadgeNumber());
 
-            User user = userService.authenticate(
-                    loginRequest.getRestaurantId(),
-                    loginRequest.getEmail(),
-                    loginRequest.getPassword()
-            );
-
-            if (user == null) {
+            if (candidate == null) {
+                log.warn("Failed login attempt for identifier: {}", identifier);
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                        .body(new ErrorResponse("Invalid email or password"));
+                        .body(new ErrorResponse("Invalid credentials"));
             }
 
-            String token = tokenProvider.createToken(user);
-            LoginResponse response = buildLoginResponse(token, user);
+            Instant now = Instant.now();
+            if (candidate.isAccountLocked(now)) {
+                log.warn("Locked account login attempt for employeeNumber: {}", candidate.getEmployeeNumber());
+                return ResponseEntity.status(HttpStatus.LOCKED)
+                        .body(new ErrorResponse("Account is temporarily locked due to failed login attempts"));
+            }
 
-            return ResponseEntity.ok(response);
+            if (!userService.verifyPassword(loginRequest.getPassword(), candidate.getPasswordHash())) {
+                userService.recordFailedLogin(candidate.getId());
+                log.warn("Failed password attempt for employeeNumber: {}", candidate.getEmployeeNumber());
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .body(new ErrorResponse("Invalid credentials"));
+            }
+
+            // If MFA is required for this account, issue a challenge instead of a JWT.
+            // Clear failed attempts after MFA verification succeeds (or immediately if no MFA).
+            if (mfaChallengeService.isMfaRequired(candidate)) {
+                MfaChallenge.Channel channel = mfaChallengeService.resolveChannel(candidate);
+                MfaChallenge challenge = mfaChallengeService.createAndSend(candidate, channel);
+                String masked = mfaChallengeService.maskDestination(candidate, channel);
+                return ResponseEntity.status(HttpStatus.ACCEPTED)
+                        .body(MfaChallengeResponse.from(challenge, masked));
+            }
+
+            userService.clearLoginFailures(candidate.getId());
+            String token = tokenProvider.createToken(candidate, false, false);
+            return ResponseEntity.ok(buildLoginResponse(token, candidate));
 
         } catch (Exception ex) {
-            log.error("Authentication failed for email: {}", loginRequest != null ? loginRequest.getEmail() : "null", ex);
+            log.error("Login error for identifier: {}", identifier, ex);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(new ErrorResponse("Login failed: " + ex.getMessage()));
+                    .body(new ErrorResponse("Login failed. Please try again."));
         }
     }
 
@@ -78,32 +112,38 @@ public class AuthController {
 
             String oldToken = authHeader.substring(7);
 
-            // Validate token and extract user email or ID
-            // Note: TokenProvider allows parsing even if expired depending on configuration,
-            // or you can extract claims safely. Here we validate and extract the username/email.
             if (!tokenProvider.validateToken(oldToken)) {
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                        .body(new ErrorResponse("Token is completely invalid or expired beyond refresh window"));
+                        .body(new ErrorResponse("Token is invalid or expired"));
             }
 
-            String email = tokenProvider.getUsernameFromToken(oldToken);
-            User user = userService.getUserByEmail(email);
+            String employeeNumber = tokenProvider.getUsernameFromToken(oldToken);
 
-            if (user == null) {
+            User user;
+            try {
+                user = userService.getUserByEmployeeNumber(employeeNumber);
+            } catch (ResourceNotFoundException e) {
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                         .body(new ErrorResponse("User no longer exists"));
             }
 
-            // Issue a fresh token
-            String newToken = tokenProvider.createToken(user);
-            LoginResponse response = buildLoginResponse(newToken, user);
+            if (!user.isActivated()) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .body(new ErrorResponse("Account is deactivated"));
+            }
 
-            return ResponseEntity.ok(response);
+            if (user.isAccountLocked(Instant.now())) {
+                return ResponseEntity.status(HttpStatus.LOCKED)
+                        .body(new ErrorResponse("Account is temporarily locked"));
+            }
+
+            String newToken = tokenProvider.createToken(user);
+            return ResponseEntity.ok(buildLoginResponse(newToken, user));
 
         } catch (Exception ex) {
             log.error("Token refresh failed", ex);
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(new ErrorResponse("Token refresh failed: " + ex.getMessage()));
+                    .body(new ErrorResponse("Token refresh failed"));
         }
     }
 
@@ -112,68 +152,60 @@ public class AuthController {
         response.setToken(token);
         response.setTokenType("Bearer");
         response.setUserId(user.getId());
-        response.setEmail(user.getEmail());
+        response.setEmployeeNumber(user.getEmployeeNumber());
         response.setFirstName(user.getFirstName());
         response.setLastName(user.getLastName());
         response.setRole(user.getRole());
-
-        if (user.getRestaurant() != null) {
-            response.setRestaurantId(user.getRestaurant().getId());
-            response.setRestaurantSlug(user.getRestaurant().getSlug());
-        }
         return response;
     }
 
-    // ============================================
-    // REGISTER ENDPOINT
-    // ============================================
-    @PostMapping("/register")
-    public ResponseEntity<?> register(@RequestBody RegisterRequest registerRequest) {
+    @PostMapping("/mfa/verify")
+    public ResponseEntity<?> verifyMfa(@RequestBody MfaVerifyRequest request) {
+        if (request == null || isBlank(request.getChallengeId()) || isBlank(request.getCode())) {
+            return ResponseEntity.badRequest()
+                    .body(new ErrorResponse("challengeId and code are required"));
+        }
+
         try {
-            if (registerRequest == null ||
-                    registerRequest.getRestaurantId() == null ||
-                    registerRequest.getEmail() == null || registerRequest.getEmail().isBlank() ||
-                    registerRequest.getPassword() == null || registerRequest.getPassword().isBlank()) {
-                return ResponseEntity.badRequest()
-                        .body(new ErrorResponse("Restaurant ID, email, and password are required"));
+            User user = mfaChallengeService.verifyAndConsume(request.getChallengeId(), request.getCode());
+            if (!user.isActivated()) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .body(new ErrorResponse("Account is deactivated"));
+            }
+            if (user.isAccountLocked(Instant.now())) {
+                return ResponseEntity.status(HttpStatus.LOCKED)
+                        .body(new ErrorResponse("Account is temporarily locked"));
             }
 
-            if (userService.existsByEmail(registerRequest.getEmail())) {
-                return ResponseEntity.status(HttpStatus.CONFLICT)
-                        .body(new ErrorResponse("User with this email already exists"));
-            }
-
-            Restaurant restaurant = restaurantRepository.findById(registerRequest.getRestaurantId())
-                    .orElseThrow(() -> new RuntimeException("Restaurant not found with ID: " + registerRequest.getRestaurantId()));
-
-            User user = buildUserEntity(registerRequest, restaurant);
-            User savedUser = userService.createUser(user);
-
-            RegisterResponse response = new RegisterResponse();
-            response.setUserId(savedUser.getId());
-            response.setEmail(savedUser.getEmail());
-            response.setFirstName(savedUser.getFirstName());
-            response.setLastName(savedUser.getLastName());
-            response.setMessage("User registered successfully");
-
-            return ResponseEntity.status(HttpStatus.CREATED).body(response);
-
-        } catch (Exception ex) {
-            log.error("Registration failed for request: {}", registerRequest, ex);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(new ErrorResponse("Registration failed: " + ex.getMessage()));
+            userService.clearLoginFailures(user.getId());
+            String token = tokenProvider.createToken(user, false, true);
+            return ResponseEntity.ok(buildLoginResponse(token, user));
+        } catch (InvalidInputException ex) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(new ErrorResponse(ex.getMessage()));
         }
     }
 
-    private User buildUserEntity(RegisterRequest registerRequest, Restaurant restaurant) {
-        User user = new User();
-        user.setRestaurant(restaurant);
-        user.setEmail(registerRequest.getEmail().trim().toLowerCase());
-        user.setPasswordHash(registerRequest.getPassword());
-        user.setFirstName(registerRequest.getFirstName() != null ? registerRequest.getFirstName().trim() : null);
-        user.setLastName(registerRequest.getLastName() != null ? registerRequest.getLastName().trim() : null);
-        user.setPhone(registerRequest.getPhone() != null ? registerRequest.getPhone().trim() : null);
-        user.setRole(Role.ROLE_CUSTOMER);
-        return user;
+    @PostMapping("/mfa/resend")
+    public ResponseEntity<?> resendMfa(@RequestBody MfaResendRequest request) {
+        if (request == null || isBlank(request.getChallengeId())) {
+            return ResponseEntity.badRequest()
+                    .body(new ErrorResponse("challengeId is required"));
+        }
+
+        try {
+            MfaChallenge updated = mfaChallengeService.resend(request.getChallengeId());
+            return ResponseEntity.ok(MfaChallengeResponse.from(
+                    updated,
+                    mfaChallengeService.maskDestination(updated.getUser(), updated.getChannel())
+            ));
+        } catch (InvalidInputException ex) {
+            return ResponseEntity.badRequest()
+                    .body(new ErrorResponse(ex.getMessage()));
+        }
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }

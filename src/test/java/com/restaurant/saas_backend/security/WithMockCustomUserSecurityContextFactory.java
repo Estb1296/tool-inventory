@@ -1,6 +1,5 @@
 package com.restaurant.saas_backend.security;
 
-import com.restaurant.saas_backend.security.CustomUserDetailsService.CustomUserDetails;
 import org.jspecify.annotations.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
