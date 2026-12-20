@@ -2,6 +2,7 @@ package com.restaurant.saas_backend.JUnitTests.service;
 
 import com.restaurant.saas_backend.security.jwt.JWTFilter;
 import com.restaurant.saas_backend.security.jwt.TokenProvider;
+import com.restaurant.saas_backend.service.UserService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.AfterEach;
@@ -34,12 +35,17 @@ class JWTFilterTest {
     private FilterChain filterChain;
 
     private JWTFilter jwtFilter;
+    private final UserService userService;
     private MockHttpServletRequest request;
     private MockHttpServletResponse response;
 
+    JWTFilterTest(UserService userService) {
+        this.userService = userService;
+    }
+
     @BeforeEach
     void setUp() {
-        jwtFilter = new JWTFilter(tokenProvider);
+        jwtFilter = new JWTFilter(tokenProvider,userService);
         request = new MockHttpServletRequest();
         response = new MockHttpServletResponse();
         SecurityContextHolder.clearContext();

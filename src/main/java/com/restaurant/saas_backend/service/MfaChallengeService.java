@@ -64,7 +64,7 @@ public class MfaChallengeService {
         return challenge;
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = InvalidInputException.class)
     public User verifyAndConsume(String challengeId, String rawCode) {
         MfaChallenge challenge = repository.findByChallengeId(challengeId)
                 .orElseThrow(() -> new InvalidInputException("Invalid or expired verification challenge"));
@@ -91,7 +91,12 @@ public class MfaChallengeService {
 
         challenge.setConsumed(true);
         repository.save(challenge);
-        return challenge.getUser();
+
+        User user = challenge.getUser();
+        if (!user.isActivated()) {
+            throw new InvalidInputException("Account is deactivated");
+        }
+        return user;
     }
 
     @Transactional
@@ -166,5 +171,40 @@ public class MfaChallengeService {
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to hash OTP code", ex);
         }
+    }
+    @Value("${app.mfa.enabled:true}")
+    private boolean mfaEnabled;
+
+    /**
+     * Whether this user must complete a verification code after the password step.
+     * <p>
+     * Currently everyone does when {@code app.mfa.enabled} is true (the default). Set it to
+     * false in {@code application.properties} to skip 2FA while testing. The {@code user}
+     * parameter is there so you can later make it depend on role.
+     *
+     * @param user the user who just passed the password check
+     * @return true if a code must be sent and verified before issuing a token
+     */
+    public boolean isMfaRequired(User user) {
+        return mfaEnabled;
+    }
+
+    /**
+     * Picks where to send the code: email if the user has one, otherwise SMS if they have
+     * a phone number.
+     *
+     * @param user the user who needs a code
+     * @return {@code EMAIL} or {@code SMS}
+     * @throws InvalidInputException if the user has neither an email nor a phone on file
+     */
+    public MfaChallenge.Channel resolveChannel(User user) {
+        if (user.getEmail() != null && !user.getEmail().isBlank()) {
+            return MfaChallenge.Channel.EMAIL;
+        }
+        if (user.getPhone() != null && !user.getPhone().isBlank()) {
+            return MfaChallenge.Channel.SMS;
+        }
+        throw new InvalidInputException(
+                "No email or phone on file for verification codes. Ask an admin to add one.");
     }
 }

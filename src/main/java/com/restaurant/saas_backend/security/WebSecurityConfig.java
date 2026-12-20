@@ -2,6 +2,7 @@ package com.restaurant.saas_backend.security;
 
 import com.restaurant.saas_backend.security.jwt.JWTFilter;
 import com.restaurant.saas_backend.security.jwt.TokenProvider;
+import com.restaurant.saas_backend.service.UserService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -44,7 +45,7 @@ public class WebSecurityConfig {
     }
 
     @Bean
-    public PasswordEncoder passwordEncoder() {
+    public static PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
     }
 
@@ -73,7 +74,7 @@ public class WebSecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain filterChain(HttpSecurity http,UserService userService) throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(Customizer.withDefaults())
@@ -83,32 +84,31 @@ public class WebSecurityConfig {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        // 1. CORS preflight
+            // 1. CORS preflight
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 
-                        // 2. Auth & MFA challenge endpoints (login, refresh, mfa/verify, mfa/resend)
+            // 2. Public auth endpoints (login, refresh, mfa/verify, mfa/resend).
+                //    Anything else under /auth requires a token.
                         .requestMatchers(
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/refresh",
                                 "/api/v1/auth/mfa/verify",
                                 "/api/v1/auth/mfa/resend"
                         ).permitAll()
-                        .requestMatchers("/api/v1/auth/**").permitAll()
 
-                        // 3. API docs (lock down or disable in production)
+            // 3. API docs (lock down or disable in production)
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
 
-                        // 4. Admin-only user & system management
+            // 4. Admin-only user & system management
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
 
-                        // 5. Internal tool-crib operations (check-in/out, catalog, kiosks, self profile)
+            // 5. Internal tool-crib operations (check-in/out, catalog, kiosks, self profile)
                         .requestMatchers("/api/v1/employees/**", "/api/v1/tools/**", "/api/v1/kiosks/**")
                         .hasAnyRole("EMPLOYEE", "ADMIN")
 
-                        // 6. Default: require authenticated JWT
+            // 6. Default: require authenticated JWT
                         .anyRequest().authenticated())
-                .addFilterBefore(new JWTFilter(tokenProvider), UsernamePasswordAuthenticationFilter.class);
-
+                .addFilterBefore(new JWTFilter(tokenProvider, userService), UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
 }

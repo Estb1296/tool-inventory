@@ -37,6 +37,21 @@ public class AuthController {
     // ============================================
     // LOGIN ENDPOINT
     // ============================================
+    /**
+     * Step one of login: checks the identifier and password, then either starts 2FA or
+     * issues a token.
+     * <p>
+     * Send a password plus exactly one of {@code employeeNumber} or {@code badgeNumber}.
+     * Failed passwords are counted and the account locks after repeated failures. If 2FA is
+     * required, a code is sent and a challenge is returned instead of a token.
+     *
+     * @param loginRequest the password and either an employee number or a badge number
+     * @return {@code 200 OK} with a {@link LoginResponse} when 2FA is not required,
+     *         {@code 202 Accepted} with an {@link MfaChallengeResponse} when a code was sent,
+     *         {@code 400} for an incomplete request, {@code 401} for invalid credentials,
+     *         {@code 403} if the account has no email or phone for the code, or
+     *         {@code 423 Locked} if the account is temporarily locked
+     */
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody LoginRequest loginRequest) {
         boolean hasEmployeeNumber = loginRequest != null
@@ -79,15 +94,22 @@ public class AuthController {
             }
 
             // If MFA is required for this account, issue a challenge instead of a JWT.
-            // Clear failed attempts after MFA verification succeeds (or immediately if no MFA).
+            // Failed attempts are cleared after MFA verification succeeds (or immediately if no MFA).
             if (mfaChallengeService.isMfaRequired(candidate)) {
-                MfaChallenge.Channel channel = mfaChallengeService.resolveChannel(candidate);
-                MfaChallenge challenge = mfaChallengeService.createAndSend(candidate, channel);
-                String masked = mfaChallengeService.maskDestination(candidate, channel);
-                return ResponseEntity.status(HttpStatus.ACCEPTED)
-                        .body(MfaChallengeResponse.from(challenge, masked));
+                try {
+                    MfaChallenge.Channel channel = mfaChallengeService.resolveChannel(candidate);
+                    MfaChallenge challenge = mfaChallengeService.createAndSend(candidate, channel);
+                    String masked = mfaChallengeService.maskDestination(candidate, channel);
+                    return ResponseEntity.status(HttpStatus.ACCEPTED)
+                            .body(MfaChallengeResponse.from(challenge, masked));
+                } catch (InvalidInputException ex) {
+                    // Password was correct but no email/phone is on file for the code
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                            .body(new ErrorResponse(ex.getMessage()));
+                }
             }
 
+            // No MFA required: log in immediately.
             userService.clearLoginFailures(candidate.getId());
             String token = tokenProvider.createToken(candidate, false, false);
             return ResponseEntity.ok(buildLoginResponse(token, candidate));

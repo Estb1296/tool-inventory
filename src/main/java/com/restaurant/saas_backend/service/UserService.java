@@ -388,4 +388,9 @@ public class UserService {
                 .filter(User::isActivated)
                 .orElse(null);
     }
+    /** True if an active account exists for this employee number. Used by JWTFilter on every request. */
+    @Transactional(readOnly = true)
+    public boolean isActiveEmployeeNumber(String employeeNumber) {
+        return findActiveByEmployeeNumberOrNull(employeeNumber) != null;
+    }
 }

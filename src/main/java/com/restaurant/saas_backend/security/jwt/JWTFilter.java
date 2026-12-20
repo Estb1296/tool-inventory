@@ -1,5 +1,6 @@
 package com.restaurant.saas_backend.security.jwt;
 
+import com.restaurant.saas_backend.service.UserService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -26,8 +27,11 @@ public class JWTFilter extends OncePerRequestFilter {
 
     private final TokenProvider tokenProvider;
 
-    public JWTFilter(TokenProvider tokenProvider) {
+    private UserService userService;
+
+    public JWTFilter(TokenProvider tokenProvider, UserService userService) {
         this.tokenProvider = tokenProvider;
+        this.userService = userService;
     }
 
     @Override
@@ -37,15 +41,22 @@ public class JWTFilter extends OncePerRequestFilter {
         String requestURI = request.getRequestURI();
 
         if (StringUtils.hasText(jwt) && tokenProvider.validateToken(jwt)) {
-            Authentication authentication = tokenProvider.getAuthentication(jwt);
-            SecurityContextHolder.getContext().setAuthentication(authentication);
-            LOG.debug("set Authentication to custom security context for '{}', uri: {}", authentication.getName(), requestURI);
+            // NEW: the token is valid, but is the account still active?
+            String employeeNumber = tokenProvider.getUsernameFromToken(jwt);
+            if (userService.isActiveEmployeeNumber(employeeNumber)) {
+                Authentication authentication = tokenProvider.getAuthentication(jwt);
+                SecurityContextHolder.getContext().setAuthentication(authentication);
+                LOG.debug("set Authentication for '{}', uri: {}", authentication.getName(), requestURI);
+            } else {
+                LOG.debug("token for inactive or unknown user '{}', uri: {}", employeeNumber, requestURI);
+            }
         } else {
             LOG.debug("no valid JWT token found, uri: {}", requestURI);
         }
 
         filterChain.doFilter(request, response);
     }
+
 
     private String resolveToken(HttpServletRequest request) {
         String bearerToken = request.getHeader(AUTHORIZATION_HEADER);
@@ -62,4 +73,5 @@ public class JWTFilter extends OncePerRequestFilter {
                 path.startsWith("/swagger-ui") ||
                 path.startsWith("/v3/api-docs");
     }
+
 }
