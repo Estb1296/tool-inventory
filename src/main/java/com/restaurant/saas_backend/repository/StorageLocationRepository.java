@@ -8,5 +8,6 @@ import java.util.UUID;
 
 public interface StorageLocationRepository extends JpaRepository<StorageLocation, Long> {
     Optional<StorageLocation> findByQrToken(UUID qrToken);
+    boolean existsByCode(String code);
 }
 

@@ -4,7 +4,7 @@ import com.restaurant.saas_backend.model.MfaChallenge;
 import com.restaurant.saas_backend.model.User;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
  * until a real email or SMS sender exists. Never use with real data.
  */
 @Component
-@ConditionalOnProperty(name = "app.mfa.sender", havingValue = "log", matchIfMissing = true)
+@Profile("dev")
 public class LoggingOtpSender implements OtpSender {
 
     private static final Logger log = LoggerFactory.getLogger(LoggingOtpSender.class);

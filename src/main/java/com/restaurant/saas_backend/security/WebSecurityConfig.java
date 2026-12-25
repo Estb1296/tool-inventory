@@ -107,6 +107,7 @@ public class WebSecurityConfig {
                         .hasAnyRole("EMPLOYEE", "ADMIN")
 
             // 6. Default: require authenticated JWT
+                        .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(new JWTFilter(tokenProvider, userService), UsernamePasswordAuthenticationFilter.class);
         return http.build();

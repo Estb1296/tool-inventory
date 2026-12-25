@@ -4,6 +4,8 @@ import com.restaurant.saas_backend.exception.InvalidInputException;
 import com.restaurant.saas_backend.model.MfaChallenge;
 import com.restaurant.saas_backend.model.User;
 import com.restaurant.saas_backend.repository.MfaChallengeRepository;
+import lombok.Getter;
+import lombok.Setter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +33,9 @@ public class MfaChallengeService {
     private final MfaChallengeRepository repository;
     private final List<OtpSender> senders;
     private final byte[] otpPepper;
+    @Setter
+    @Getter
+    private User user;
 
     public MfaChallengeService(
             MfaChallengeRepository repository,
@@ -186,6 +191,7 @@ public class MfaChallengeService {
      * @return true if a code must be sent and verified before issuing a token
      */
     public boolean isMfaRequired(User user) {
+        this.user = user;
         return mfaEnabled;
     }
 
@@ -207,4 +213,13 @@ public class MfaChallengeService {
         throw new InvalidInputException(
                 "No email or phone on file for verification codes. Ask an admin to add one.");
     }
+    @jakarta.annotation.PostConstruct
+    void verifySenderConfigured() {
+        if (mfaEnabled && senders.isEmpty()) {
+            throw new IllegalStateException(
+                    "MFA is enabled but no OtpSender is active. Use the 'dev' profile locally "
+                            + "or configure a real sender.");
+        }
+    }
+
 }

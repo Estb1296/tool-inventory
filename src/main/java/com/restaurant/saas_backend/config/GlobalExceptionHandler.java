@@ -18,42 +18,35 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(InvalidInputException.class)
     public ResponseEntity<ErrorResponse> handleInvalidInput(InvalidInputException ex) {
-        ErrorResponse error = new ErrorResponse(1,
-                "INVALID_INPUT",
-                ex.getMessage(),
-                LocalDateTime.now()
-        );
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(error);
+        HttpStatus status = HttpStatus.BAD_REQUEST;
+        return ResponseEntity.status(status)
+                .body(new ErrorResponse(status.value(), "INVALID_INPUT", ex.getMessage(), LocalDateTime.now()));
     }
 
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleNotFound(ResourceNotFoundException ex) {
-        ErrorResponse error = new ErrorResponse(2,
-                "NOT_FOUND",
-                ex.getMessage(),
-                LocalDateTime.now()
-        );
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(error);
+        HttpStatus status = HttpStatus.NOT_FOUND;
+        return ResponseEntity.status(status)
+                .body(new ErrorResponse(status.value(), "NOT_FOUND", ex.getMessage(), LocalDateTime.now()));
     }
 
     @ExceptionHandler(DuplicateResourceException.class)
     public ResponseEntity<ErrorResponse> handleDuplicate(DuplicateResourceException ex) {
-        ErrorResponse error = new ErrorResponse(3,
-                "DUPLICATE_RESOURCE",
-                ex.getMessage(),
-                LocalDateTime.now()
-        );
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(error);
+        HttpStatus status = HttpStatus.CONFLICT;
+        return ResponseEntity.status(status)
+                .body(new ErrorResponse(status.value(), "DUPLICATE_RESOURCE", ex.getMessage(), LocalDateTime.now()));
     }
 
     @ExceptionHandler(DatabaseOperationException.class)
     public ResponseEntity<ErrorResponse> handleDataAccess() {
-        ErrorResponse error = new ErrorResponse(4,
-                "DATABASE_ERROR",
-                "An unexpected error occurred while accessing the database",
-                LocalDateTime.now()
-        );
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(error);
+        HttpStatus status = HttpStatus.INTERNAL_SERVER_ERROR;
+        return ResponseEntity.status(status)
+                .body(new ErrorResponse(
+                        status.value(),
+                        "DATABASE_ERROR",
+                        "An unexpected error occurred while accessing the database",
+                        LocalDateTime.now()
+                ));
     }
 
     @ExceptionHandler(ConflictException.class)
@@ -78,5 +71,20 @@ public class GlobalExceptionHandler {
         return ResponseEntity
                 .status(HttpStatus.CONFLICT)
                 .body(new ErrorResponse(409, "DUPLICATE_EVENT", "Duplicate or conflicting transaction", LocalDateTime.now()));
+    }
+    @ExceptionHandler(org.springframework.web.bind.MethodArgumentNotValidException.class)
+    public ResponseEntity<ErrorResponse> handleValidation(
+            org.springframework.web.bind.MethodArgumentNotValidException ex) {
+        String msg = ex.getBindingResult().getFieldErrors().stream()
+                .map(e -> e.getField() + ": " + e.getDefaultMessage())
+                .collect(java.util.stream.Collectors.joining("; "));
+        return ResponseEntity.badRequest()
+                .body(new ErrorResponse(400, "VALIDATION_ERROR", msg, LocalDateTime.now()));
+    }
+
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponse> handleUnreadable() {
+        return ResponseEntity.badRequest()
+                .body(new ErrorResponse(400, "MALFORMED_REQUEST", "Malformed request body", LocalDateTime.now()));
     }
 }
