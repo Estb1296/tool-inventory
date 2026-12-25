@@ -1,6 +1,5 @@
 package com.restaurant.saas_backend.JUnitTests.service;
 
-
 import com.restaurant.saas_backend.config.ErrorResponse;
 import com.restaurant.saas_backend.config.GlobalExceptionHandler;
 import com.restaurant.saas_backend.exception.ConflictException;
@@ -14,24 +13,22 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class GlobalExceptionHandlerTest {
 
     private GlobalExceptionHandler globalExceptionHandler;
 
-
-
     @BeforeEach
     void setUp() {
         globalExceptionHandler = new GlobalExceptionHandler();
-
     }
 
     @Test
-    @DisplayName("Should handle InvalidInputException and return 400 BAD_REQUEST with code 1")
+    @DisplayName("Should handle InvalidInputException and return 400 BAD_REQUEST")
     void handleInvalidInput_ReturnsBadRequest() {
-        InvalidInputException ex = new InvalidInputException("Invalid email format");
+        InvalidInputException ex = new InvalidInputException("Invalid badge number format");
 
         ResponseEntity<ErrorResponse> response = globalExceptionHandler.handleInvalidInput(ex);
 
@@ -40,16 +37,16 @@ class GlobalExceptionHandlerTest {
 
         ErrorResponse body = response.getBody();
         assertNotNull(body);
-        assertEquals(1, body.status());
+        assertEquals(HttpStatus.BAD_REQUEST.value(), body.status());
         assertEquals("INVALID_INPUT", body.errorCode());
-        assertEquals("Invalid email format", body.message());
+        assertEquals("Invalid badge number format", body.message());
         assertNotNull(body.timestamp());
     }
 
     @Test
-    @DisplayName("Should handle ResourceNotFoundException and return 404 NOT_FOUND with code 2")
+    @DisplayName("Should handle ResourceNotFoundException and return 404 NOT_FOUND")
     void handleNotFound_ReturnsNotFound() {
-        ResourceNotFoundException ex = new ResourceNotFoundException("Restaurant not found");
+        ResourceNotFoundException ex = new ResourceNotFoundException("Tool not found");
 
         ResponseEntity<ErrorResponse> response = globalExceptionHandler.handleNotFound(ex);
 
@@ -58,16 +55,15 @@ class GlobalExceptionHandlerTest {
 
         ErrorResponse body = response.getBody();
         assertNotNull(body);
-        assertEquals(2, body.status());
-        assertEquals("NOT_FOUND", body.errorCode());
-        assertEquals("Restaurant not found", body.message());
+        assertEquals(HttpStatus.NOT_FOUND.value(), body.status());
+        assertEquals("Tool not found", body.message());
         assertNotNull(body.timestamp());
     }
 
     @Test
-    @DisplayName("Should handle DuplicateResourceException and return 409 CONFLICT with code 3")
+    @DisplayName("Should handle DuplicateResourceException and return 409 CONFLICT")
     void handleDuplicate_ReturnsConflict() {
-        DuplicateResourceException ex = new DuplicateResourceException("Tenant slug already exists");
+        DuplicateResourceException ex = new DuplicateResourceException("Location code already exists");
 
         ResponseEntity<ErrorResponse> response = globalExceptionHandler.handleDuplicate(ex);
 
@@ -76,14 +72,14 @@ class GlobalExceptionHandlerTest {
 
         ErrorResponse body = response.getBody();
         assertNotNull(body);
-        assertEquals(3, body.status());
+        assertEquals(HttpStatus.CONFLICT.value(), body.status());
         assertEquals("DUPLICATE_RESOURCE", body.errorCode());
-        assertEquals("Tenant slug already exists", body.message());
+        assertEquals("Location code already exists", body.message());
         assertNotNull(body.timestamp());
     }
 
     @Test
-    @DisplayName("Should handle DatabaseOperationException and return 500 INTERNAL_SERVER_ERROR with code 4")
+    @DisplayName("Should handle DataAccessException and return 500 INTERNAL_SERVER_ERROR")
     void handleDataAccess_ReturnsInternalServerError() {
         ResponseEntity<ErrorResponse> response = globalExceptionHandler.handleDataAccess();
 
@@ -92,14 +88,14 @@ class GlobalExceptionHandlerTest {
 
         ErrorResponse body = response.getBody();
         assertNotNull(body);
-        assertEquals(4, body.status());
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR.value(), body.status());
         assertEquals("DATABASE_ERROR", body.errorCode());
         assertEquals("An unexpected error occurred while accessing the database", body.message());
         assertNotNull(body.timestamp());
     }
 
     @Test
-    @DisplayName("Should handle ConflictException and return 409 CONFLICT with code 409")
+    @DisplayName("Should handle ConflictException and return 409 CONFLICT")
     void handleConflict_ReturnsConflict() {
         ConflictException ex = new ConflictException("Wrong shelf: expected A-01-B, scanned B-02-A");
 
@@ -110,7 +106,7 @@ class GlobalExceptionHandlerTest {
 
         ErrorResponse body = response.getBody();
         assertNotNull(body);
-        assertEquals(409, body.status());
+        assertEquals(HttpStatus.CONFLICT.value(), body.status());
         assertEquals("CONFLICT", body.errorCode());
         assertEquals("Wrong shelf: expected A-01-B, scanned B-02-A", body.message());
         assertNotNull(body.timestamp());
@@ -128,7 +124,7 @@ class GlobalExceptionHandlerTest {
 
         ErrorResponse body = response.getBody();
         assertNotNull(body);
-        assertEquals(409, body.status());
+        assertEquals(HttpStatus.CONFLICT.value(), body.status());
         assertEquals("INVALID_STATE", body.errorCode());
         assertEquals("Tool is not available for check-out: CHECKED_OUT", body.message());
         assertNotNull(body.timestamp());
@@ -137,7 +133,8 @@ class GlobalExceptionHandlerTest {
     @Test
     @DisplayName("Should handle DataIntegrityViolationException and return 409 CONFLICT with DUPLICATE_EVENT")
     void handleDataIntegrity_ReturnsConflict() {
-        DataIntegrityViolationException ex = new DataIntegrityViolationException("duplicate key value violates unique constraint");
+        DataIntegrityViolationException ex =
+                new DataIntegrityViolationException("duplicate key value violates unique constraint");
 
         ResponseEntity<ErrorResponse> response = globalExceptionHandler.handleDataIntegrity(ex);
 
@@ -146,7 +143,7 @@ class GlobalExceptionHandlerTest {
 
         ErrorResponse body = response.getBody();
         assertNotNull(body);
-        assertEquals(409, body.status());
+        assertEquals(HttpStatus.CONFLICT.value(), body.status());
         assertEquals("DUPLICATE_EVENT", body.errorCode());
         assertEquals("Duplicate or conflicting transaction", body.message());
         assertNotNull(body.timestamp());

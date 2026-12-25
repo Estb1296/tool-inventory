@@ -27,7 +27,7 @@ public class JWTFilter extends OncePerRequestFilter {
 
     private final TokenProvider tokenProvider;
 
-    private UserService userService;
+    private final UserService userService;
 
     public JWTFilter(TokenProvider tokenProvider, UserService userService) {
         this.tokenProvider = tokenProvider;

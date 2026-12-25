@@ -1,6 +1,8 @@
 package com.restaurant.saas_backend.JUnitTests.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.restaurant.saas_backend.config.ErrorResponse;
 import com.restaurant.saas_backend.security.JwtAuthenticationEntryPoint;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JWTAuthenticationEntryPointTest {
 
@@ -25,7 +28,9 @@ class JWTAuthenticationEntryPointTest {
 
     @BeforeEach
     void setUp() {
-        objectMapper = new ObjectMapper();
+        objectMapper = new ObjectMapper()
+                .registerModule(new JavaTimeModule())
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         entryPoint = new JwtAuthenticationEntryPoint(objectMapper);
     }
 
@@ -40,12 +45,14 @@ class JWTAuthenticationEntryPointTest {
         entryPoint.commence(request, response, authException);
 
         assertEquals(MockHttpServletResponse.SC_UNAUTHORIZED, response.getStatus());
-        assertEquals(MediaType.APPLICATION_JSON_VALUE, response.getContentType());
+        MediaType contentType = MediaType.parseMediaType(response.getContentType());
+        assertTrue(contentType.isCompatibleWith(MediaType.APPLICATION_JSON));
         assertEquals(StandardCharsets.UTF_8.name(), response.getCharacterEncoding());
         assertEquals("Bearer", response.getHeader("WWW-Authenticate"));
 
         String body = response.getContentAsString(StandardCharsets.UTF_8);
         ErrorResponse parsed = objectMapper.readValue(body, ErrorResponse.class);
+        assertEquals(401, parsed.status());
         assertEquals("Authentication required", parsed.message());
         assertFalse(body.contains("EMP-104"));
     }

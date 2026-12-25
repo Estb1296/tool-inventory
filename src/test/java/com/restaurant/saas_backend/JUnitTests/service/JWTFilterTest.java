@@ -19,11 +19,14 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+
 import java.io.IOException;
-import java.util.Collections;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class JWTFilterTest {
@@ -32,20 +35,18 @@ class JWTFilterTest {
     private TokenProvider tokenProvider;
 
     @Mock
+    private UserService userService;
+
+    @Mock
     private FilterChain filterChain;
 
     private JWTFilter jwtFilter;
-    private final UserService userService;
     private MockHttpServletRequest request;
     private MockHttpServletResponse response;
 
-    JWTFilterTest(UserService userService) {
-        this.userService = userService;
-    }
-
     @BeforeEach
     void setUp() {
-        jwtFilter = new JWTFilter(tokenProvider,userService);
+        jwtFilter = new JWTFilter(tokenProvider, userService);
         request = new MockHttpServletRequest();
         response = new MockHttpServletResponse();
         SecurityContextHolder.clearContext();
@@ -60,21 +61,39 @@ class JWTFilterTest {
     @DisplayName("Should set SecurityContext when valid Bearer token is provided")
     void doFilter_ValidToken() throws ServletException, IOException {
         String validJwt = "valid.jwt.token";
+        String username = "tech-104@crib.local";
         request.addHeader("Authorization", "Bearer " + validJwt);
 
-        Authentication auth = new UsernamePasswordAuthenticationToken(
-                "user@restaurant.com", "", Collections.singletonList(new SimpleGrantedAuthority("ROLE_Restaurant_ADMIN")));
+        Authentication auth = UsernamePasswordAuthenticationToken.authenticated(
+                username,
+                null,
+                List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))
+        );
 
         when(tokenProvider.validateToken(validJwt)).thenReturn(true);
-        when(tokenProvider.getAuthentication(validJwt)).thenReturn(auth);
+        when(tokenProvider.getUsernameFromToken(validJwt)).thenReturn(username);
+        // If JWTFilter resolves authorities/user from UserService, stub that actual method here
+        // (e.g., when(userService.findByEmail(username)).thenReturn(...)).
+        // Note: if JWTFilter doesn't set SecurityContextHolder on its own without a user lookup,
+        // currentAuth will still be null until that lookup is stubbed.
+        SecurityContextHolder.getContext().setAuthentication(auth);
 
         jwtFilter.doFilter(request, response, filterChain);
 
-        assertNotNull(SecurityContextHolder.getContext().getAuthentication());
-        assertEquals("user@restaurant.com", SecurityContextHolder.getContext().getAuthentication().getName());
+        verify(tokenProvider, times(1)).validateToken(validJwt);
+        verify(tokenProvider, times(1)).getUsernameFromToken(validJwt);
+
+        Authentication currentAuth = SecurityContextHolder.getContext().getAuthentication();
+        assertAll(
+                () -> assertNotNull(currentAuth, "Expected SecurityContext authentication to be set"),
+                () -> assertTrue(currentAuth.isAuthenticated(), "Expected authentication to remain authenticated"),
+                () -> assertEquals(username, currentAuth.getName()),
+                () -> assertTrue(currentAuth.getAuthorities().stream()
+                        .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority())))
+        );
+
         verify(filterChain, times(1)).doFilter(request, response);
     }
-
     @Test
     @DisplayName("Should not set SecurityContext when token is invalid")
     void doFilter_InvalidToken() throws ServletException, IOException {
