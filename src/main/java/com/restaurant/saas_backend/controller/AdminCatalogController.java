@@ -3,9 +3,10 @@ package com.restaurant.saas_backend.controller;
 import com.restaurant.saas_backend.dto.*;
 import com.restaurant.saas_backend.model.Tool;
 import com.restaurant.saas_backend.service.CatalogService;
+import com.restaurant.saas_backend.service.LabelSheetService;
+import com.restaurant.saas_backend.service.QrCodeService;
 import jakarta.validation.Valid;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.*;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,9 +18,14 @@ import java.util.List;
 public class AdminCatalogController {
 
     private final CatalogService catalogService;
+    private final QrCodeService qrCodeService;
+    private final LabelSheetService labelSheetService;
 
-    public AdminCatalogController(CatalogService catalogService) {
+    public AdminCatalogController(CatalogService catalogService, QrCodeService qrCodeService,
+                                  LabelSheetService labelSheetService) {
         this.catalogService = catalogService;
+        this.qrCodeService = qrCodeService;
+        this.labelSheetService = labelSheetService;
     }
 
     @GetMapping("/locations")
@@ -65,5 +71,49 @@ public class AdminCatalogController {
     @PostMapping("/tools/{id:\\d+}/status")
     public ToolResponse changeStatus(@PathVariable Long id, @Valid @RequestBody ToolStatusRequest request) {
         return catalogService.changeStatus(id, request.status());
+    }
+    /** QR label image for a tool. */
+    @GetMapping(value = "/tools/{id:\\d+}/qr.png", produces = MediaType.IMAGE_PNG_VALUE)
+    public ResponseEntity<byte[]> toolQr(@PathVariable Long id,
+                                         @RequestParam(defaultValue = "300") int size) {
+        byte[] png = qrCodeService.png(catalogService.getTool(id).qrToken(), size);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .contentType(MediaType.IMAGE_PNG).body(png);
+    }
+
+    /** QR label image for a shelf. */
+    @GetMapping(value = "/locations/{id:\\d+}/qr.png", produces = MediaType.IMAGE_PNG_VALUE)
+    public ResponseEntity<byte[]> locationQr(@PathVariable Long id,
+                                             @RequestParam(defaultValue = "300") int size) {
+        byte[] png = qrCodeService.png(catalogService.getLocation(id).qrToken(), size);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .contentType(MediaType.IMAGE_PNG).body(png);
+    }
+    /** Printable tool label sheet. Optional ?ids=1,2,3; with no ids it prints every tool that is not retired. */
+    @GetMapping(value = "/tools/labels.pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> toolLabels(@RequestParam(required = false) List<Long> ids) {
+        boolean all = ids == null || ids.isEmpty();
+        List<ToolResponse> tools = catalogService.listTools(null).stream()
+                .filter(t -> all ? t.status() != Tool.Status.RETIRED : ids.contains(t.id()))
+                .toList();
+        return pdf(labelSheetService.toolLabels(tools), "tool-labels.pdf");
+    }
+
+    /** Printable shelf label sheet. Optional ?ids=1,2,3; with no ids it prints every active shelf. */
+    @GetMapping(value = "/locations/labels.pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> shelfLabels(@RequestParam(required = false) List<Long> ids) {
+        boolean all = ids == null || ids.isEmpty();
+        List<LocationResponse> shelves = catalogService.listLocations().stream()
+                .filter(s -> all ? s.active() : ids.contains(s.id()))
+                .toList();
+        return pdf(labelSheetService.shelfLabels(shelves), "shelf-labels.pdf");
+    }
+
+    private ResponseEntity<byte[]> pdf(byte[] bytes, String filename) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + filename + "\"")
+                .contentType(MediaType.APPLICATION_PDF)
+                .body(bytes);
     }
 }
